@@ -14,6 +14,7 @@ import PnLHistogram from "./components/PnLHistogram";
 import StrategyComparison from "./components/StrategyComparison";
 import TimeAnalysis from "./components/TimeAnalysis";
 import { getTrades } from "@/lib/supabase/trading-helpers";
+import type { TradeWithStrategy } from "@/types/database";
 
 // Helper function for Indian currency formatting
 export function formatIndianCurrency(amount: number): string {
@@ -42,7 +43,7 @@ export default function AnalyticsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [userName, setUserName] = useState<string>("Trader");
-  const [closedTrades, setClosedTrades] = useState<any[]>([]);
+  const [closedTrades, setClosedTrades] = useState<TradeWithStrategy[]>([]);
 
   const {
     avgWin,

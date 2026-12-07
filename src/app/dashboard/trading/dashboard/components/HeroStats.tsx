@@ -13,6 +13,7 @@ export default function HeroStats({ stats, isDark }: HeroStatsProps) {
   if (!stats) return null;
 
   const isProfit = stats.total_pnl >= 0;
+  const breakEvenTrades = stats.closed_trades - stats.winning_trades - stats.losing_trades;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
@@ -39,7 +40,7 @@ export default function HeroStats({ stats, isDark }: HeroStatsProps) {
             ) : (
               <TrendingDown className="w-5 h-5 text-white" />
             )}
-            <span className="text-sm font-medium text-white/90">Total P&L</span>
+            <span className="text-sm font-medium text-white/90">Net P&amp;L</span>
           </div>
           
           <div className="text-3xl md:text-4xl font-bold text-white mb-1">
@@ -48,8 +49,7 @@ export default function HeroStats({ stats, isDark }: HeroStatsProps) {
           </div>
           
           <div className="text-sm text-white/80">
-            Net: {stats.net_pnl >= 0 ? "+" : "-"}₹
-            {Math.abs(stats.net_pnl).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+            Costs: ₹{stats.total_commission.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
           </div>
         </div>
       </div>
@@ -111,6 +111,7 @@ export default function HeroStats({ stats, isDark }: HeroStatsProps) {
 
         <div className={`text-2xl font-bold mb-1 ${isDark ? "text-white" : "text-slate-900"}`}>
           {stats.winning_trades}W / {stats.losing_trades}L
+          {breakEvenTrades > 0 && <span className="text-sm font-medium"> / {breakEvenTrades} BE</span>}
         </div>
         
         <div className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>

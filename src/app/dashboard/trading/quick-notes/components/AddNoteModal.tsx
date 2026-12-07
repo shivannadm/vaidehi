@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { format } from "date-fns";
 import { X, Sunrise, Sunset, Lightbulb, FileText } from "lucide-react";
 import type { QuickNote, TradingNoteType, CreateQuickNote } from "@/types/database";
 
@@ -31,7 +32,7 @@ export default function AddNoteModal({
 }: AddNoteModalProps) {
   const [noteType, setNoteType] = useState<TradingNoteType>("general");
   const [content, setContent] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [tags, setTags] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
@@ -108,7 +109,7 @@ export default function AddNoteModal({
   const resetForm = () => {
     setNoteType("general");
     setContent("");
-    setDate(new Date().toISOString().split("T")[0]);
+    setDate(format(new Date(), "yyyy-MM-dd"));
     setTags("");
   };
 

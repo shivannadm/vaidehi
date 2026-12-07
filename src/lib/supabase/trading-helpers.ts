@@ -264,17 +264,29 @@ export async function compareStrategies(
 export async function getTrades(
   userId: string
 ): Promise<TradingResponse<TradeWithStrategy[]>> {
-  const { data, error } = await supabase
-    .from("trades")
-    .select(`
-      *,
-      strategy:strategies(*)
-    `)
-    .eq("user_id", userId)
-    .order("entry_date", { ascending: false })
-    .order("entry_time", { ascending: false });
+  const pageSize = 1000;
+  const allTrades: TradeWithStrategy[] = [];
 
-  return { data, error };
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from("trades")
+      .select(`
+        *,
+        strategy:strategies(*)
+      `)
+      .eq("user_id", userId)
+      .order("entry_date", { ascending: false })
+      .order("entry_time", { ascending: false })
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) return { data: null, error };
+    const page = data || [];
+    allTrades.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return { data: allTrades, error: null };
 }
 
 /**
@@ -294,6 +306,7 @@ export async function getTradesPaginated(
     .eq("user_id", userId)
     .order("entry_date", { ascending: false })
     .order("entry_time", { ascending: false })
+    .order("id", { ascending: true })
     .range(offset, offset + limit - 1);
 
   return { data, error };
@@ -765,10 +778,7 @@ export async function calculateTradingStats(
   userId: string
 ): Promise<TradingResponse<TradingStats>> {
   try {
-    const { data: trades, error } = await supabase
-      .from("trades")
-      .select("*")
-      .eq("user_id", userId);
+    const { data: trades, error } = await getTrades(userId);
 
     if (error || !trades) {
       return { data: null, error };
@@ -776,7 +786,7 @@ export async function calculateTradingStats(
 
     const closedTrades = trades.filter(t => t.is_closed);
     const winningTrades = closedTrades.filter(t => (t.pnl || 0) > 0);
-    const losingTrades = closedTrades.filter(t => (t.pnl || 0) <= 0);
+    const losingTrades = closedTrades.filter(t => (t.pnl || 0) < 0);
 
     const totalPnl = closedTrades.reduce((sum, t) => sum + (t.pnl || 0), 0);
     const totalCommission = closedTrades.reduce((sum, t) => sum + (t.commission || 0) + (t.fees || 0), 0);
@@ -786,14 +796,17 @@ export async function calculateTradingStats(
       : 0;
 
     const avgLoss = losingTrades.length > 0
-      ? losingTrades.reduce((sum, t) => sum + (t.pnl || 0), 0) / losingTrades.length
+      ? Math.abs(losingTrades.reduce((sum, t) => sum + (t.pnl || 0), 0) / losingTrades.length)
       : 0;
 
     const winRate = closedTrades.length > 0
       ? (winningTrades.length / closedTrades.length) * 100
       : 0;
+    const lossRate = closedTrades.length > 0
+      ? (losingTrades.length / closedTrades.length) * 100
+      : 0;
 
-    const expectancy = (avgWin * (winRate / 100)) + (avgLoss * ((100 - winRate) / 100));
+    const expectancy = (avgWin * (winRate / 100)) - (avgLoss * (lossRate / 100));
 
     const totalWins = winningTrades.reduce((sum, t) => sum + (t.pnl || 0), 0);
     const totalLosses = Math.abs(losingTrades.reduce((sum, t) => sum + (t.pnl || 0), 0));
@@ -804,8 +817,14 @@ export async function calculateTradingStats(
     let maxDrawdown = 0;
     let runningBalance = 0;
 
-    closedTrades
-      .sort((a, b) => new Date(a.entry_date).getTime() - new Date(b.entry_date).getTime())
+    [...closedTrades]
+      .sort((a, b) => {
+        const dateDifference = new Date(a.exit_date || a.entry_date).getTime() -
+          new Date(b.exit_date || b.entry_date).getTime();
+        return dateDifference || (a.exit_time || a.entry_time || "").localeCompare(
+          b.exit_time || b.entry_time || ""
+        );
+      })
       .forEach(trade => {
         runningBalance += trade.pnl || 0;
         if (runningBalance > peak) {
@@ -830,11 +849,15 @@ export async function calculateTradingStats(
       profit_factor: Math.round(profitFactor * 100) / 100,
       max_drawdown: Math.round(maxDrawdown * 100) / 100,
       sharpe_ratio: null, // TODO: Implement Sharpe ratio
-      best_trade: Math.max(...closedTrades.map(t => t.pnl || 0)),
-      worst_trade: Math.min(...closedTrades.map(t => t.pnl || 0)),
+      best_trade: closedTrades.length > 0
+        ? Math.max(...closedTrades.map(t => t.pnl || 0))
+        : 0,
+      worst_trade: closedTrades.length > 0
+        ? Math.min(...closedTrades.map(t => t.pnl || 0))
+        : 0,
       avg_trade_duration: 0, // TODO: Calculate
       total_commission: Math.round(totalCommission * 100) / 100,
-      net_pnl: Math.round((totalPnl - totalCommission) * 100) / 100,
+      net_pnl: Math.round(totalPnl * 100) / 100,
     };
 
     return { data: stats, error: null };
@@ -1271,49 +1294,55 @@ export async function getTradesGroupedByDate(
   endDate?: string
 ): Promise<TradingResponse<TradesByDate[]>> {
   try {
-    let query = supabase
-      .from("trades")
-      .select(`
-        *,
-        strategy:strategies(*)
-      `)
-      .eq("user_id", userId)
-      .order("entry_date", { ascending: false })
-      .order("entry_time", { ascending: true });
+    const pageSize = 1000;
+    const trades: TradeWithStrategy[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      let query = supabase
+        .from("trades")
+        .select(`
+          *,
+          strategy:strategies(*)
+        `)
+        .eq("user_id", userId)
+        .order("entry_date", { ascending: false })
+        .order("entry_time", { ascending: true })
+        .order("id", { ascending: true });
 
-    if (startDate) query = query.gte("entry_date", startDate);
-    if (endDate) query = query.lte("entry_date", endDate);
+      if (startDate) query = query.gte("entry_date", startDate);
+      if (endDate) query = query.lte("entry_date", endDate);
 
-    const { data: trades, error } = await query;
+      const { data: page, error } = await query.range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      trades.push(...(page || []));
+      if (!page || page.length < pageSize) break;
+    }
 
-    if (error) throw error;
-
-    // Group by date
-    const grouped = trades?.reduce((acc, trade) => {
+    const grouped = new Map<string, TradesByDate>();
+    trades?.forEach((trade) => {
       const date = trade.entry_date;
-      const existing = acc.find((g: { date: any; }) => g.date === date);
+      let existing = grouped.get(date);
 
-      if (existing) {
-        existing.trades.push(trade);
-        if (trade.is_closed && trade.pnl) {
-          existing.total_pnl += trade.pnl;
-          if (trade.pnl > 0) existing.winning_trades++;
-          else existing.losing_trades++;
-        }
-      } else {
-        acc.push({
+      if (!existing) {
+        existing = {
           date,
           trades: [trade],
-          total_pnl: trade.is_closed && trade.pnl ? trade.pnl : 0,
-          winning_trades: trade.is_closed && trade.pnl && trade.pnl > 0 ? 1 : 0,
-          losing_trades: trade.is_closed && trade.pnl && trade.pnl <= 0 ? 1 : 0,
-        });
+          total_pnl: 0,
+          winning_trades: 0,
+          losing_trades: 0,
+        };
+        grouped.set(date, existing);
+      } else {
+        existing.trades.push(trade);
       }
 
-      return acc;
-    }, [] as TradesByDate[]);
+      if (trade.is_closed && trade.pnl !== null) {
+        existing.total_pnl += trade.pnl;
+        if (trade.pnl > 0) existing.winning_trades++;
+        else if (trade.pnl < 0) existing.losing_trades++;
+      }
+    });
 
-    return { data: grouped || [], error: null };
+    return { data: Array.from(grouped.values()), error: null };
   } catch (error) {
     return { data: null, error: error as Error };
   }

@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { getTrades, getStrategies, calculateTradingStats } from "@/lib/supabase/trading-helpers";
-import type { TradeWithStrategy, Strategy, TradingStats } from "@/types/database";
+import type { TradingStats } from "@/types/database";
 
 // Enhanced trade distribution with metrics
 export interface TradeDistributionData {
@@ -98,7 +98,6 @@ export function useAnalytics(userId: string | null) {
 
   const fetchAnalytics = useCallback(async () => {
     if (!userId) {
-      setData((prev) => ({ ...prev, loading: false }));
       return;
     }
 
@@ -119,6 +118,13 @@ export function useAnalytics(userId: string | null) {
       const allTrades = tradesResult.data || [];
       const strategies = strategiesResult.data || [];
       const closedTrades = allTrades.filter((t) => t.is_closed && t.pnl !== null);
+      const chronologicalTrades = [...closedTrades].sort((a, b) => {
+        const dateDifference = new Date(a.exit_date || a.entry_date).getTime() -
+          new Date(b.exit_date || b.entry_date).getTime();
+        return dateDifference || (a.exit_time || a.entry_time || "").localeCompare(
+          b.exit_time || b.entry_time || ""
+        );
+      });
 
       // Calculate Performance Metrics
       const wins = closedTrades.filter((t) => (t.pnl || 0) > 0);
@@ -141,7 +147,8 @@ export function useAnalytics(userId: string | null) {
       let maxLossStreak = 0;
       let currentType: 'win' | 'loss' | null = null;
 
-      closedTrades.forEach((trade) => {
+      chronologicalTrades.forEach((trade) => {
+        if (trade.pnl === 0) return;
         const isWin = (trade.pnl || 0) > 0;
         
         if (currentType === null) {
@@ -165,34 +172,30 @@ export function useAnalytics(userId: string | null) {
       let maxDrawdown = 0;
       let runningBalance = 0;
 
-      closedTrades
-        .sort((a, b) => new Date(a.entry_date).getTime() - new Date(b.entry_date).getTime())
-        .forEach((trade) => {
-          runningBalance += trade.pnl || 0;
-          if (runningBalance > peak) peak = runningBalance;
-          const drawdown = peak - runningBalance;
-          if (drawdown > maxDrawdown) maxDrawdown = drawdown;
-        });
+      chronologicalTrades.forEach((trade) => {
+        runningBalance += trade.pnl || 0;
+        if (runningBalance > peak) peak = runningBalance;
+        const drawdown = peak - runningBalance;
+        if (drawdown > maxDrawdown) maxDrawdown = drawdown;
+      });
 
       const recoveryFactor = maxDrawdown > 0 ? Math.abs((stats?.total_pnl || 0) / maxDrawdown) : 0;
 
       // Cumulative P&L Chart
       let cumulative = 0;
-      const cumulativePnL = closedTrades
-        .sort((a, b) => new Date(a.entry_date).getTime() - new Date(b.entry_date).getTime())
-        .map((trade) => {
-          cumulative += trade.pnl || 0;
-          return {
-            date: trade.entry_date,
-            pnl: Math.round(trade.pnl || 0),
-            cumulative: Math.round(cumulative),
-          };
-        });
+      const cumulativePnL = chronologicalTrades.map((trade) => {
+        cumulative += trade.pnl || 0;
+        return {
+          date: trade.exit_date || trade.entry_date,
+          pnl: Math.round((trade.pnl || 0) * 100) / 100,
+          cumulative: Math.round(cumulative * 100) / 100,
+        };
+      });
 
       // Win Rate Trend (by month)
       const monthlyMap = new Map<string, { wins: number; total: number }>();
       closedTrades.forEach((trade) => {
-        const date = new Date(trade.entry_date);
+        const date = new Date(trade.exit_date || trade.entry_date);
         const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
         const current = monthlyMap.get(monthKey) || { wins: 0, total: 0 };
         monthlyMap.set(monthKey, {
@@ -249,23 +252,27 @@ export function useAnalytics(userId: string | null) {
 
       // Strategy Comparison
       const strategyComparison = strategies
-        .filter((s) => s.total_trades > 0)
-        .map((s) => {
-          const stratTrades = closedTrades.filter((t) => t.strategy_id === s.id);
+        .map((strategy) => {
+          const stratTrades = closedTrades.filter((t) => t.strategy_id === strategy.id);
           const stratWins = stratTrades.filter((t) => (t.pnl || 0) > 0);
           const stratLosses = stratTrades.filter((t) => (t.pnl || 0) < 0);
           const totalWins = stratWins.reduce((sum, t) => sum + (t.pnl || 0), 0);
           const totalLosses = Math.abs(stratLosses.reduce((sum, t) => sum + (t.pnl || 0), 0));
 
           return {
-            name: s.name,
-            trades: s.total_trades,
-            winRate: Math.round(s.win_rate),
-            totalPnl: Math.round(s.total_pnl),
-            avgPnl: Math.round(s.avg_pnl),
+            name: strategy.name,
+            trades: stratTrades.length,
+            winRate: stratTrades.length > 0
+              ? Math.round((stratWins.length / stratTrades.length) * 100)
+              : 0,
+            totalPnl: Math.round(stratTrades.reduce((sum, trade) => sum + (trade.pnl || 0), 0)),
+            avgPnl: stratTrades.length > 0
+              ? Math.round(stratTrades.reduce((sum, trade) => sum + (trade.pnl || 0), 0) / stratTrades.length)
+              : 0,
             profitFactor: totalLosses > 0 ? Math.round((totalWins / totalLosses) * 100) / 100 : 0,
           };
         })
+        .filter((strategy) => strategy.trades > 0)
         .sort((a, b) => b.totalPnl - a.totalPnl);
 
       // Day Performance
@@ -313,14 +320,13 @@ export function useAnalytics(userId: string | null) {
         .sort((a, b) => parseInt(a.hour) - parseInt(b.hour));
 
       // Risk Metrics
-      const avgRiskPerTrade = closedTrades.length > 0
-        ? closedTrades.reduce((sum, t) => {
-            if (t.stop_loss && t.entry_price) {
-              const risk = Math.abs(t.entry_price - t.stop_loss) * t.quantity;
-              return sum + risk;
-            }
-            return sum;
-          }, 0) / closedTrades.length
+      const recordedRisks = closedTrades.flatMap((trade) =>
+        trade.stop_loss === null
+          ? []
+          : [Math.abs(trade.entry_price - trade.stop_loss) * trade.quantity]
+      );
+      const avgRiskPerTrade = recordedRisks.length > 0
+        ? recordedRisks.reduce((sum, risk) => sum + risk, 0) / recordedRisks.length
         : 0;
 
       setData({

@@ -2,15 +2,16 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { format } from "date-fns";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getActiveRulesForSelection, getStrategies } from "@/lib/supabase/trading-helpers";
-import type { InstrumentType, TradeSide, TradingRule, Strategy } from "@/types/database";
+import type { InstrumentType, Trade, TradeSide, TradingRule, Strategy } from "@/types/database";
 
 interface AddTradeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onAdd: (trade: any) => Promise<{ success: boolean }>;
+  onAdd: (trade: Trade) => Promise<{ success: boolean }>;
   userId: string;
   isDark: boolean;
   prefilledDate?: string;
@@ -29,7 +30,7 @@ export default function AddTradeModal({ isOpen, onClose, onAdd, userId, isDark, 
   const [symbol, setSymbol] = useState("");
   const [instrumentType, setInstrumentType] = useState<InstrumentType>("stock");
   const [side, setSide] = useState<TradeSide>("long");
-  const [entryDate, setEntryDate] = useState(prefilledDate || new Date().toISOString().split('T')[0]);
+  const [entryDate, setEntryDate] = useState(prefilledDate || format(new Date(), "yyyy-MM-dd"));
   const [entryTime, setEntryTime] = useState("");
   const [entryPrice, setEntryPrice] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -141,7 +142,7 @@ export default function AddTradeModal({ isOpen, onClose, onAdd, userId, isDark, 
     setSymbol("");
     setInstrumentType("stock");
     setSide("long");
-    setEntryDate(prefilledDate || new Date().toISOString().split('T')[0]);
+    setEntryDate(prefilledDate || format(new Date(), "yyyy-MM-dd"));
     setEntryTime("");
     setEntryPrice("");
     setQuantity("");

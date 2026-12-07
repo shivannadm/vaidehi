@@ -1,18 +1,22 @@
 // src/app/dashboard/trading/journal/page.tsx
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
-import { Plus, BookOpen, Loader2, Calendar } from "lucide-react";
+import { Plus, BookOpen, Loader2, Calendar, Upload } from "lucide-react";
 import DailyTradeRow from "./components/DailyTradeRow";
 import TradeFilters from "./components/TradeFilters";
 import NetPnLCard from "./components/NetPnLCard";
 import MiniCalendar from "./components/MiniCalendar";
 import DayDetailView from "./components/DayDetailView";
 import AddTradeModal from "./components/AddTradeModal";
+import ImportTradesModal from "./components/ImportTradesModal";
 import InsightsView from "./components/InsightsView";
 import WinLossChart from "./components/WinLossChart";
 import type { TradeWithStrategy, InstrumentType } from "@/types/database";
+
+const TRADE_PAGE_SIZE = 100;
 
 export default function TradingJournalPage() {
   const [mounted, setMounted] = useState(false);
@@ -20,11 +24,49 @@ export default function TradingJournalPage() {
   const [isDark, setIsDark] = useState(true);
   const [trades, setTrades] = useState<TradeWithStrategy[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreTrades, setHasMoreTrades] = useState(false);
+  const [tradesError, setTradesError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedInstrument, setSelectedInstrument] = useState<InstrumentType | "all">("all");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [showInsights, setShowInsights] = useState(false);
+
+  const fetchTrades = useCallback(async (uid: string, append = false, offset = 0) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+
+    try {
+      const supabase = createClient();
+      const pageOffset = append ? offset : 0;
+      const { data, error } = await supabase
+        .from("trades")
+        .select(`
+          *,
+          strategy:strategies(*)
+        `)
+        .eq("user_id", uid)
+        .order("entry_date", { ascending: false })
+        .order("entry_time", { ascending: false })
+        .order("id", { ascending: true })
+        .range(pageOffset, pageOffset + TRADE_PAGE_SIZE - 1);
+
+      if (error) throw error;
+
+      const nextTrades = data || [];
+      setTrades((previous) => append ? [...previous, ...nextTrades] : nextTrades);
+      setHasMoreTrades(nextTrades.length === TRADE_PAGE_SIZE);
+      setTradesError(null);
+    } catch (error) {
+      console.error("Failed to load journal trades:", error);
+      setTradesError("Unable to load trades. Please try again.");
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -34,7 +76,7 @@ export default function TradingJournalPage() {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         setUserId(user.id);
-        fetchTrades(user.id);
+        void fetchTrades(user.id);
       } else {
         window.location.href = "/login";
       }
@@ -54,23 +96,7 @@ export default function TradingJournalPage() {
     });
 
     return () => observer.disconnect();
-  }, []);
-
-  const fetchTrades = async (uid: string) => {
-    const supabase = createClient();
-    const { data } = await supabase
-      .from("trades")
-      .select(`
-        *,
-        strategy:strategies(*)
-      `)
-      .eq("user_id", uid)
-      .order("entry_date", { ascending: false })
-      .limit(100);
-
-    setTrades(data || []);
-    setLoading(false);
-  };
+  }, [fetchTrades]);
 
   // Group trades by date
   const groupedTrades = useMemo(() => {
@@ -87,13 +113,13 @@ export default function TradingJournalPage() {
   }, [trades]);
 
   // Get today's date
-  const todayDate = new Date().toISOString().split('T')[0];
+  const todayDate = format(new Date(), "yyyy-MM-dd");
   const todayTrades = groupedTrades[todayDate] || [];
   const todayPnL = todayTrades
-    .filter(t => t.is_closed && t.pnl)
+    .filter(t => t.is_closed && t.pnl !== null)
     .reduce((sum, t) => sum + (t.pnl || 0), 0);
 
-  // Filter and search (exclude today's trades from list) - LIMIT TO 7 ROWS
+  // Filter and search (exclude today's trades from list)
   const filteredGroupedTrades = useMemo(() => {
     let filtered = Object.entries(groupedTrades).filter(([date]) => date !== todayDate);
 
@@ -113,7 +139,6 @@ export default function TradingJournalPage() {
       );
     }
 
-    // Sort and limit to 7 rows
     return filtered
       .sort(([dateA], [dateB]) => new Date(dateB).getTime() - new Date(dateA).getTime());
   }, [groupedTrades, selectedInstrument, searchQuery, todayDate]);
@@ -121,7 +146,7 @@ export default function TradingJournalPage() {
   // Calculate net P&L
   const netPnL = useMemo(() => {
     return trades
-      .filter(t => t.is_closed && t.pnl)
+      .filter(t => t.is_closed && t.pnl !== null)
       .reduce((sum, t) => sum + (t.pnl || 0), 0);
   }, [trades]);
 
@@ -133,7 +158,7 @@ export default function TradingJournalPage() {
     setSelectedDate(null);
   };
 
-  const handleAddTrade = async (tradeData: any) => {
+  const handleAddTrade = async () => {
     if (userId) {
       await fetchTrades(userId);
     }
@@ -202,6 +227,17 @@ export default function TradingJournalPage() {
               Insights
             </button>
             <button
+              onClick={() => setIsImportOpen(true)}
+              className={`flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-medium transition ${
+                isDark
+                  ? "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                  : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+              }`}
+            >
+              <Upload className="w-4 h-4" />
+              <span>Import</span>
+            </button>
+            <button
               onClick={() => setIsAddModalOpen(true)}
               className="flex items-center justify-center gap-2 px-6 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition"
             >
@@ -236,7 +272,7 @@ export default function TradingJournalPage() {
                   <Calendar className={`w-6 h-6 ${isDark ? "text-indigo-400" : "text-indigo-600"}`} />
                   <div>
                     <div className={`text-lg font-bold ${isDark ? "text-white" : "text-slate-900"}`}>
-                      Today's Trades
+                      Today&apos;s Trades
                     </div>
                     <div className={`text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                       {new Date().toLocaleDateString('en-IN', { 
@@ -277,13 +313,13 @@ export default function TradingJournalPage() {
                       ? isDark ? "text-green-400" : "text-green-700"
                       : isDark ? "text-red-400" : "text-red-700"
                   }`}>
-                    ₹{Math.abs(todayPnL).toFixed(2)}
+                    {todayPnL < 0 ? "-" : "+"}₹{Math.abs(todayPnL).toFixed(2)}
                   </div>
                 </div>
               </div>
             </button>
 
-            {/* Previous Trades - LIMITED TO 7 WITH SCROLLING */}
+            {/* Previous Trades */}
             {loading ? (
               <div className="flex justify-center py-12">
                 <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
@@ -307,7 +343,7 @@ export default function TradingJournalPage() {
                 </p>
               </div>
             ) : (
-              <div 
+              <div
                 className="space-y-3 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-800/50"
                 style={{ maxHeight: 'calc(160vh - 520px)', minHeight: '400px' }}
               >
@@ -321,6 +357,23 @@ export default function TradingJournalPage() {
                   />
                 ))}
               </div>
+            )}
+            {hasMoreTrades && !loading && (
+              <button
+                type="button"
+                onClick={() => userId && void fetchTrades(userId, true, trades.length)}
+                disabled={loadingMore}
+                className={`w-full rounded-lg px-4 py-3 font-medium transition disabled:opacity-50 ${
+                  isDark
+                    ? "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    : "bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {loadingMore ? "Loading more trades..." : "Load more trades"}
+              </button>
+            )}
+            {tradesError && (
+              <p role="alert" className="text-sm text-red-500">{tradesError}</p>
             )}
           </div>
 
@@ -344,7 +397,17 @@ export default function TradingJournalPage() {
         onAdd={handleAddTrade}
         userId={userId || ""}
         isDark={isDark}
-        prefilledDate={new Date().toISOString().split('T')[0]}
+        prefilledDate={format(new Date(), "yyyy-MM-dd")}
+      />
+
+      <ImportTradesModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        userId={userId || ""}
+        isDark={isDark}
+        onImportComplete={() => {
+          if (userId) void fetchTrades(userId);
+        }}
       />
     </div>
   );

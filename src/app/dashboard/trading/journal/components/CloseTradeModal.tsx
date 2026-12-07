@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { format } from "date-fns";
 import { X } from "lucide-react";
 import { getActiveRulesForSelection } from "@/lib/supabase/trading-helpers";
 import { formatIndianCurrency, calculatePnL } from "@/types/database";
@@ -16,7 +17,7 @@ interface CloseTradeModalProps {
 }
 
 export default function CloseTradeModal({ isOpen, onClose, onCloseTrade, trade, isDark }: CloseTradeModalProps) {
-  const [exitDate, setExitDate] = useState(new Date().toISOString().split('T')[0]);
+  const [exitDate, setExitDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [exitTime, setExitTime] = useState("");
   const [exitPrice, setExitPrice] = useState("");
   const [postTradeNotes, setPostTradeNotes] = useState("");
@@ -28,7 +29,7 @@ export default function CloseTradeModal({ isOpen, onClose, onCloseTrade, trade, 
   useEffect(() => {
     if (isOpen && trade) {
       fetchRules();
-      setExitDate(new Date().toISOString().split('T')[0]);
+      setExitDate(format(new Date(), "yyyy-MM-dd"));
       setExitTime("");
       setExitPrice("");
       setPostTradeNotes("");

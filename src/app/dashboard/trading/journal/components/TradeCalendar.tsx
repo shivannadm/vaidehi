@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { format } from "date-fns";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getTradesGroupedByDate } from "@/lib/supabase/trading-helpers";
 import type { TradesByDate } from "@/lib/supabase/trading-helpers";
@@ -24,8 +25,8 @@ export default function TradeCalendar({ userId, onDateSelect, selectedDate, isDa
       const year = currentMonth.getFullYear();
       const month = currentMonth.getMonth();
       
-      const startDate = new Date(year, month, 1).toISOString().split('T')[0];
-      const endDate = new Date(year, month + 1, 0).toISOString().split('T')[0];
+      const startDate = format(new Date(year, month, 1), "yyyy-MM-dd");
+      const endDate = format(new Date(year, month + 1, 0), "yyyy-MM-dd");
 
       setLoading(true);
       const { data } = await getTradesGroupedByDate(userId, startDate, endDate);
@@ -84,17 +85,17 @@ export default function TradeCalendar({ userId, onDateSelect, selectedDate, isDa
 
   const isSelected = (date: Date) => {
     if (!selectedDate) return false;
-    return date.toISOString().split('T')[0] === selectedDate;
+    return format(date, "yyyy-MM-dd") === selectedDate;
   };
 
   const getTradeCountForDate = (date: Date) => {
-    const dateStr = date.toISOString().split('T')[0];
+    const dateStr = format(date, "yyyy-MM-dd");
     const dayData = tradesData.find(d => d.date === dateStr);
     return dayData ? dayData.trades.length : 0;
   };
 
   const getPnLForDate = (date: Date) => {
-    const dateStr = date.toISOString().split('T')[0];
+    const dateStr = format(date, "yyyy-MM-dd");
     const dayData = tradesData.find(d => d.date === dateStr);
     return dayData ? dayData.total_pnl : 0;
   };
@@ -163,7 +164,7 @@ export default function TradeCalendar({ userId, onDateSelect, selectedDate, isDa
           return (
             <button
               key={index}
-              onClick={() => onDateSelect(date.toISOString().split('T')[0])}
+              onClick={() => onDateSelect(format(date, "yyyy-MM-dd"))}
               disabled={!isCurrentMonth(date) || tradeCount === 0}
               className={`
                 relative aspect-square rounded-lg p-1 md:p-2 text-sm transition-all

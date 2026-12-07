@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { format } from "date-fns";
 import { ArrowLeft, TrendingUp, Plus } from "lucide-react";
 import { getTradesByDate, updateTrade, deleteTrade, closeTradeWithRules } from "@/lib/supabase/trading-helpers";
 import TradeCard from "./TradeCard";
@@ -96,11 +97,11 @@ export default function DayDetailView({ date, userId, onBack, isDark }: DayDetai
 
   // Calculate stats
   const totalPnL = trades
-    .filter(t => t.is_closed && t.pnl)
+    .filter(t => t.is_closed && t.pnl !== null)
     .reduce((sum, t) => sum + (t.pnl || 0), 0);
   
   const winningTrades = trades.filter(t => t.is_closed && (t.pnl || 0) > 0).length;
-  const losingTrades = trades.filter(t => t.is_closed && (t.pnl || 0) <= 0).length;
+  const losingTrades = trades.filter(t => t.is_closed && (t.pnl || 0) < 0).length;
 
   const dateDisplay = new Date(date).toLocaleDateString('en-IN', {
     weekday: 'long',
@@ -110,7 +111,7 @@ export default function DayDetailView({ date, userId, onBack, isDark }: DayDetai
   });
 
   // Check if this is today
-  const isToday = date === new Date().toISOString().split('T')[0];
+  const isToday = date === format(new Date(), "yyyy-MM-dd");
 
   return (
     <div className={`min-h-screen p-4 md:p-6 ${isDark ? "bg-slate-900" : "bg-slate-50"}`}>

@@ -44,7 +44,6 @@ export function useDashboardData(userId: string | null) {
 
   const fetchDashboardData = useCallback(async () => {
     if (!userId) {
-      setData((prev) => ({ ...prev, loading: false }));
       return;
     }
 
@@ -80,9 +79,15 @@ export function useDashboardData(userId: string | null) {
       const stats = statsResult.data;
 
       // Calculate Equity Curve
-      const closedTrades = trades.filter((t) => t.is_closed).sort((a, b) => 
-        new Date(a.entry_date).getTime() - new Date(b.entry_date).getTime()
-      );
+      const closedTrades = trades
+        .filter((trade) => trade.is_closed && trade.pnl !== null)
+        .sort((a, b) => {
+          const dateDifference = new Date(a.exit_date || a.entry_date).getTime() -
+            new Date(b.exit_date || b.entry_date).getTime();
+          return dateDifference || (a.exit_time || a.entry_time || "").localeCompare(
+            b.exit_time || b.entry_time || ""
+          );
+        });
       
       let equityCurve: { date: string; balance: number }[] = [];
 
@@ -93,8 +98,8 @@ export function useDashboardData(userId: string | null) {
         // Add starting point
         if (closedTrades.length > 0) {
           equityCurve.push({
-            date: closedTrades[0].entry_date,
-            balance: Math.round(initialCapital),
+            date: closedTrades[0].exit_date || closedTrades[0].entry_date,
+            balance: initialCapital,
           });
         }
 
@@ -105,7 +110,7 @@ export function useDashboardData(userId: string | null) {
             runningBalance += trade.pnl || 0;
             return {
               date: trade.exit_date || trade.entry_date,
-              balance: Math.round(runningBalance),
+              balance: Math.round(runningBalance * 100) / 100,
             };
           })
         ];
@@ -116,7 +121,7 @@ export function useDashboardData(userId: string | null) {
           cumulativePnL += trade.pnl || 0;
           return {
             date: trade.exit_date || trade.entry_date,
-            balance: Math.round(cumulativePnL),
+            balance: Math.round(cumulativePnL * 100) / 100,
           };
         });
       }
@@ -124,13 +129,13 @@ export function useDashboardData(userId: string | null) {
       // Calculate Monthly P&L
       const monthlyMap = new Map<string, number>();
       closedTrades.forEach((trade) => {
-        const date = new Date(trade.entry_date);
+        const date = new Date(trade.exit_date || trade.entry_date);
         const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
         monthlyMap.set(monthKey, (monthlyMap.get(monthKey) || 0) + (trade.pnl || 0));
       });
 
       const monthlyPnL = Array.from(monthlyMap.entries())
-        .map(([month, pnl]) => ({ month, pnl: Math.round(pnl) }))
+        .map(([month, pnl]) => ({ month, pnl: Math.round(pnl * 100) / 100 }))
         .sort((a, b) => a.month.localeCompare(b.month))
         .slice(-6);
 
@@ -141,13 +146,13 @@ export function useDashboardData(userId: string | null) {
 
       const calendarMap = new Map<string, number>();
       const fyTrades = closedTrades.filter((trade) => {
-        const tradeDate = new Date(trade.entry_date);
+        const tradeDate = new Date(trade.exit_date || trade.entry_date);
         return tradeDate >= fyStart && tradeDate <= now;
       });
 
       fyTrades.forEach((trade) => {
         // Normalize to YYYY-MM-DD only (strip time)
-        const dateKey = trade.entry_date.split("T")[0];
+        const dateKey = (trade.exit_date || trade.entry_date).split("T")[0];
         calendarMap.set(dateKey, (calendarMap.get(dateKey) || 0) + (trade.pnl || 0));
       });
 
@@ -158,12 +163,21 @@ export function useDashboardData(userId: string | null) {
 
       // Strategy Performance
       const strategyPerformance = strategies
-        .filter((s) => s.total_trades > 0)
-        .map((s) => ({
-          name: s.name,
-          winRate: Math.round(s.win_rate),
-          pnl: Math.round(s.total_pnl),
-        }))
+        .map((strategy) => {
+          const strategyTrades = closedTrades.filter(
+            (trade) => trade.strategy_id === strategy.id
+          );
+          const wins = strategyTrades.filter((trade) => (trade.pnl || 0) > 0).length;
+          const pnl = strategyTrades.reduce((sum, trade) => sum + (trade.pnl || 0), 0);
+
+          return {
+            name: strategy.name,
+            winRate: strategyTrades.length > 0 ? Math.round((wins / strategyTrades.length) * 100) : 0,
+            pnl: Math.round(pnl * 100) / 100,
+            tradeCount: strategyTrades.length,
+          };
+        })
+        .filter((strategy) => strategy.tradeCount > 0)
         .sort((a, b) => b.pnl - a.pnl)
         .slice(0, 5);
 
